@@ -180,17 +180,21 @@ class FetchTests(unittest.TestCase):
         self.assertEqual([c["viewers"] for c in result["live"]], [1234, None])
 
     def test_search_still_lists_channels_when_viewer_counts_fail(self) -> None:
-        def fake_get(account, endpoint, params, timeout=10):
-            if endpoint == "streams":
-                raise twitch_follows.TwitchError("slow")
-            return {"data": [{"broadcaster_login": "pokimane", "is_live": True}]}
-
-        with patch.object(twitch_follows, "helix_get", fake_get):
-            result = twitch_follows.search_live(ACCOUNT, "pokimane")
-
-        self.assertTrue(result["ok"])
-        self.assertEqual([c["login"] for c in result["live"]], ["pokimane"])
-        self.assertIsNone(result["live"][0]["viewers"])
+        found = {"data": [{"broadcaster_login": "pokimane", "is_live": True}]}
+        for error in (
+            twitch_follows.TwitchError("slow"),
+            ConnectionResetError(),
+            http.client.IncompleteRead(b""),
+            UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid"),
+        ):
+            with (
+                self.subTest(error=error),
+                patch.object(twitch_follows, "helix_get", side_effect=[found, error]),
+            ):
+                result = twitch_follows.search_live(ACCOUNT, "pokimane")
+                self.assertTrue(result["ok"])
+                self.assertEqual([c["login"] for c in result["live"]], ["pokimane"])
+                self.assertIsNone(result["live"][0]["viewers"])
 
     def test_search_without_matches_asks_for_no_viewer_counts(self) -> None:
         with patch.object(

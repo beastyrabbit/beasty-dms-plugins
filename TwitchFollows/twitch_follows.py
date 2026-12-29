@@ -389,7 +389,8 @@ def fetch_viewers(account: dict[str, str], logins: list[str]) -> dict[str, int]:
             {"user_login": logins, "first": "100"},
             timeout=VIEWERS_TIMEOUT_SECONDS,
         )
-    except TwitchError:
+    # The last three: a reply that breaks off or isn't text.
+    except (TwitchError, OSError, http.client.HTTPException, ValueError):
         return {}
     return {
         stream["user_login"]: stream["viewer_count"]
