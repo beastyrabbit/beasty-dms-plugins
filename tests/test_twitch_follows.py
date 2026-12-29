@@ -125,6 +125,7 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(result["live"][1]["title"], "t1")
         self.assertEqual(result["live"][1]["game"], "Art")
         self.assertEqual(result["live"][0]["game"], "")
+        self.assertEqual([c["viewers"] for c in result["live"]], [5000, 10])
         self.assertEqual(result["live"][0]["avatar"], "https://cdn/1-70x70.png")
         self.assertNotIn("offline", result)
         self.assertEqual(calls[-1], ("users", {"id": ["2", "1"]}))
@@ -133,8 +134,10 @@ class FetchTests(unittest.TestCase):
     def test_search_lists_live_channels_with_the_exact_login_first(self) -> None:
         calls = []
 
-        def fake_get(account, endpoint, params):
+        def fake_get(account, endpoint, params, timeout=10):
             calls.append((endpoint, params))
+            if endpoint == "streams":
+                return {"data": [{"user_login": "pokimane", "viewer_count": 1234}]}
             return {
                 "data": [
                     {
@@ -160,7 +163,11 @@ class FetchTests(unittest.TestCase):
                 (
                     "search/channels",
                     {"query": "Pokimane", "live_only": "true", "first": "20"},
-                )
+                ),
+                (
+                    "streams",
+                    {"user_login": ["pokimane", "pokimanefan"], "first": "100"},
+                ),
             ],
         )
         self.assertEqual(result["query"], "Pokimane")
@@ -170,6 +177,32 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(result["live"][0]["name"], "pokimane")
         self.assertEqual(result["live"][1]["avatar"], "https://cdn/fan-70x70.png")
         self.assertEqual(result["live"][1]["game"], "Chat")
+        self.assertEqual([c["viewers"] for c in result["live"]], [1234, None])
+
+    def test_search_still_lists_channels_when_viewer_counts_fail(self) -> None:
+        found = {"data": [{"broadcaster_login": "pokimane", "is_live": True}]}
+        for error in (
+            twitch_follows.TwitchError("slow"),
+            ConnectionResetError(),
+            http.client.IncompleteRead(b""),
+            UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid"),
+        ):
+            with (
+                self.subTest(error=error),
+                patch.object(twitch_follows, "helix_get", side_effect=[found, error]),
+            ):
+                result = twitch_follows.search_live(ACCOUNT, "pokimane")
+                self.assertTrue(result["ok"])
+                self.assertEqual([c["login"] for c in result["live"]], ["pokimane"])
+                self.assertIsNone(result["live"][0]["viewers"])
+
+    def test_search_without_matches_asks_for_no_viewer_counts(self) -> None:
+        with patch.object(
+            twitch_follows, "helix_get", return_value={"data": []}
+        ) as helix:
+            result = twitch_follows.search_live(ACCOUNT, "nobody")
+        self.assertEqual(result["live"], [])
+        self.assertEqual(helix.call_count, 1)
 
     def test_search_reports_errors_and_skips_empty_queries(self) -> None:
         output = io.StringIO()

@@ -47,6 +47,15 @@ PluginComponent {
         return groups.findIndex(group => group.streams.some(stream => stream.login === login));
     }
 
+    // 950, 1.2K, 34K, 1.5M; rounded down, so 999,999 stays 999K.
+    function formatViewers(count) {
+        if (count < 1000)
+            return String(count);
+        const [unit, suffix] = count < 1000000 ? [1000, "K"] : [1000000, "M"];
+        const value = count / unit;
+        return (value < 10 ? Math.floor(value * 10) / 10 : Math.floor(value)) + suffix;
+    }
+
     function refresh(force) {
         const now = Date.now();
         const age = now - (follows.fetchedAt ?? 0);
@@ -409,13 +418,46 @@ PluginComponent {
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 2
 
-                        StyledText {
+                        Item {
                             width: parent.width
-                            wrapMode: Text.NoWrap
-                            text: row.modelData.name ?? ""
-                            font.pixelSize: Theme.fontSizeLarge
-                            font.weight: Font.Medium
-                            color: Theme.surfaceText
+                            height: nameText.height
+
+                            StyledText {
+                                id: nameText
+
+                                anchors.left: parent.left
+                                anchors.right: viewers.visible ? viewers.left : parent.right
+                                anchors.rightMargin: viewers.visible ? Theme.spacingS : 0
+                                wrapMode: Text.NoWrap
+                                text: row.modelData.name ?? ""
+                                font.pixelSize: Theme.fontSizeLarge
+                                font.weight: Font.Medium
+                                color: Theme.surfaceText
+                            }
+
+                            // Hidden when Twitch gave no count.
+                            Row {
+                                id: viewers
+
+                                visible: typeof row.modelData.viewers === "number"
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 2
+
+                                DIcon {
+                                    name: "person"
+                                    size: Theme.fontSizeMedium
+                                    color: Theme.surfaceVariantText
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+
+                                StyledText {
+                                    text: viewers.visible ? root.formatViewers(row.modelData.viewers) : ""
+                                    font.pixelSize: Theme.fontSizeMedium - 1
+                                    color: Theme.surfaceVariantText
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                            }
                         }
 
                         // Fixed height and visibility, so swapping game and title on
