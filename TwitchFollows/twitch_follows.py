@@ -49,6 +49,9 @@ AVATAR_TIMEOUT_SECONDS = 5
 AVATAR_DEADLINE_SECONDS = 10
 MAX_PAGES = 20
 SEARCH_RESULTS = "20"
+# Search results wait this long for their viewer counts; with the search before
+# it, that stays within the 15 seconds the widget gives a search.
+VIEWERS_TIMEOUT_SECONDS = 4
 CHATTERINO_FLATPAK_ID = "com.chatterino.chatterino"
 CHATTERINO_CLASSES = {CHATTERINO_FLATPAK_ID, "chatterino"}
 CHAT_WINDOW_WAIT_SECONDS = 20
@@ -245,7 +248,10 @@ def load_account(paths: list[Path] | None = None) -> dict[str, str]:
 
 
 def helix_get(
-    account: dict[str, str], endpoint: str, params: dict[str, Any]
+    account: dict[str, str],
+    endpoint: str,
+    params: dict[str, Any],
+    timeout: float = REQUEST_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
     url = f"{HELIX_URL}/{endpoint}?{urllib.parse.urlencode(params, doseq=True)}"
     request = urllib.request.Request(
@@ -256,7 +262,7 @@ def helix_get(
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as reply:
+        with urllib.request.urlopen(request, timeout=timeout) as reply:
             return json.load(reply)
     except urllib.error.HTTPError as error:
         if error.code == 401:
@@ -364,10 +370,32 @@ def fetch_follows(account: dict[str, str]) -> dict[str, Any]:
             "avatar": avatars.get(stream["user_id"], ""),
             "title": stream.get("title", ""),
             "game": stream.get("game_name", ""),
+            "viewers": stream.get("viewer_count"),
         }
         for stream in sorted(streams, key=lambda s: -s.get("viewer_count", 0))
     ]
     return {"ok": True, "user": account.get("username", ""), "live": live}
+
+
+def fetch_viewers(account: dict[str, str], logins: list[str]) -> dict[str, int]:
+    """Viewer counts by login, which search results lack. Without them the
+    results are still useful, so a failure only leaves the counts out."""
+    if not logins:
+        return {}
+    try:
+        reply = helix_get(
+            account,
+            "streams",
+            {"user_login": logins, "first": "100"},
+            timeout=VIEWERS_TIMEOUT_SECONDS,
+        )
+    except TwitchError:
+        return {}
+    return {
+        stream["user_login"]: stream["viewer_count"]
+        for stream in reply.get("data", [])
+        if "viewer_count" in stream
+    }
 
 
 def search_live(account: dict[str, str], query: str) -> dict[str, Any]:
@@ -379,7 +407,14 @@ def search_live(account: dict[str, str], query: str) -> dict[str, Any]:
         {"query": query, "live_only": "true", "first": SEARCH_RESULTS},
     ).get("data", [])
     wanted = query.strip().lower()
-    channels.sort(key=lambda c: c.get("broadcaster_login", "").lower() != wanted)
+    channels = [
+        channel
+        for channel in channels
+        if channel.get("is_live", True)
+        and LOGIN_PATTERN.match(channel.get("broadcaster_login", ""))
+    ]
+    channels.sort(key=lambda c: c["broadcaster_login"].lower() != wanted)
+    viewers = fetch_viewers(account, [c["broadcaster_login"] for c in channels])
     live = [
         {
             "login": channel["broadcaster_login"],
@@ -389,10 +424,9 @@ def search_live(account: dict[str, str], query: str) -> dict[str, Any]:
             "avatar": channel.get("thumbnail_url", "").replace("-300x300.", "-70x70."),
             "title": channel.get("title", ""),
             "game": channel.get("game_name", ""),
+            "viewers": viewers.get(channel["broadcaster_login"]),
         }
         for channel in channels
-        if channel.get("is_live", True)
-        and LOGIN_PATTERN.match(channel.get("broadcaster_login", ""))
     ]
     return {"ok": True, "query": query, "live": live}
 
