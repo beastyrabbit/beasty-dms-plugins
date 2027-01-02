@@ -93,6 +93,7 @@ class FetchTests(unittest.TestCase):
                         "user_login": "big",
                         "user_name": "Big",
                         "viewer_count": 5000,
+                        "started_at": "2026-12-29T08:00:00Z",
                     },
                 ],
                 "pagination": {},
@@ -126,6 +127,9 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(result["live"][1]["game"], "Art")
         self.assertEqual(result["live"][0]["game"], "")
         self.assertEqual([c["viewers"] for c in result["live"]], [5000, 10])
+        self.assertEqual(
+            [c["startedAt"] for c in result["live"]], ["2026-12-29T08:00:00Z", ""]
+        )
         self.assertEqual(result["live"][0]["avatar"], "https://cdn/1-70x70.png")
         self.assertNotIn("offline", result)
         self.assertEqual(calls[-1], ("users", {"id": ["2", "1"]}))
@@ -147,6 +151,7 @@ class FetchTests(unittest.TestCase):
                         "thumbnail_url": "https://cdn/fan-300x300.png",
                         "title": "hi",
                         "game_name": "Chat",
+                        "started_at": "2026-12-29T09:30:00Z",
                     },
                     {"broadcaster_login": "offline", "is_live": False},
                     {"broadcaster_login": "bad name!", "is_live": True},
@@ -178,6 +183,9 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(result["live"][1]["avatar"], "https://cdn/fan-70x70.png")
         self.assertEqual(result["live"][1]["game"], "Chat")
         self.assertEqual([c["viewers"] for c in result["live"]], [1234, None])
+        self.assertEqual(
+            [c["startedAt"] for c in result["live"]], ["", "2026-12-29T09:30:00Z"]
+        )
 
     def test_search_still_lists_channels_when_viewer_counts_fail(self) -> None:
         found = {"data": [{"broadcaster_login": "pokimane", "is_live": True}]}

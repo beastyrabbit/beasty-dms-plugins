@@ -371,6 +371,7 @@ def fetch_follows(account: dict[str, str]) -> dict[str, Any]:
             "title": stream.get("title", ""),
             "game": stream.get("game_name", ""),
             "viewers": stream.get("viewer_count"),
+            "startedAt": stream.get("started_at", ""),
         }
         for stream in sorted(streams, key=lambda s: -s.get("viewer_count", 0))
     ]
@@ -426,6 +427,7 @@ def search_live(account: dict[str, str], query: str) -> dict[str, Any]:
             "title": channel.get("title", ""),
             "game": channel.get("game_name", ""),
             "viewers": viewers.get(channel["broadcaster_login"]),
+            "startedAt": channel.get("started_at", ""),
         }
         for channel in channels
     ]

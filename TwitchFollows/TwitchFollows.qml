@@ -31,6 +31,15 @@ PluginComponent {
     readonly property string fetchId: "twitchFollows.list." + Math.random().toString(36).slice(2)
     // Viewing groups (streams sharing one chat window), numbered in order.
     property var groups: []
+    // Every row has the same columns on the right, one per group it can join, so
+    // the numbers beside them line up. Groups that can't be joined share the
+    // last one (-1), which only marks the streams being watched.
+    readonly property var groupColumns: {
+        const columns = groups.map((group, index) => group.shared ? index : -1).filter(index => index >= 0);
+        return columns.length < groups.length ? columns.concat(-1) : columns;
+    }
+    // Keeps the uptimes in the open list counting between fetches.
+    property real now: Date.now()
     // Live channels found by the search field, followed or not. Each screen's
     // widget searches on its own; closing the list clears the search.
     property string searchText: ""
@@ -54,6 +63,20 @@ PluginComponent {
         const [unit, suffix] = count < 1000000 ? [1000, "K"] : [1000000, "M"];
         const value = count / unit;
         return (value < 10 ? Math.floor(value * 10) / 10 : Math.floor(value)) + suffix;
+    }
+
+    // 45m, 2h 13m, 1d 4h; empty when Twitch gave no start time.
+    function formatUptime(startedAt) {
+        const started = Date.parse(startedAt ?? "");
+        if (isNaN(started))
+            return "";
+        const minutes = Math.max(0, Math.floor((now - started) / 60000));
+        const hours = Math.floor(minutes / 60);
+        if (hours < 1)
+            return minutes + "m";
+        if (hours < 24)
+            return hours + "h " + minutes % 60 + "m";
+        return Math.floor(hours / 24) + "d " + hours % 24 + "h";
     }
 
     function refresh(force) {
@@ -194,13 +217,17 @@ PluginComponent {
         onLoadFailed: root.groups = []
     }
 
-    // The groups only show in the open list, so only poll while it is open.
+    // Groups and uptimes only show in the open list, so only update them while
+    // it is open.
     Timer {
         interval: 1000
         repeat: true
         running: root.interactionActive
         triggeredOnStart: true
-        onTriggered: groupsFile.reload()
+        onTriggered: {
+            root.now = Date.now();
+            groupsFile.reload();
+        }
     }
 
     // Until someone is live (or while loading, or after an error) the bar keeps
@@ -462,16 +489,51 @@ PluginComponent {
 
                         // Fixed height and visibility, so swapping game and title on
                         // hover never moves the name: titles often hold taller glyphs.
-                        StyledText {
-                            visible: !!(row.modelData.game || row.modelData.title)
+                        Item {
+                            visible: !!(row.modelData.game || row.modelData.title || uptime.label)
                             width: parent.width
-                            height: Math.ceil(font.pixelSize * 1.4)
-                            verticalAlignment: Text.AlignVCenter
-                            wrapMode: Text.NoWrap
-                            // The game by default; hovering reveals the stream title.
-                            text: (rowHover.hovered ? row.modelData.title : row.modelData.game) ?? ""
-                            font.pixelSize: Theme.fontSizeMedium - 1
-                            color: Theme.surfaceVariantText
+                            height: Math.ceil(detailText.font.pixelSize * 1.4)
+
+                            StyledText {
+                                id: detailText
+
+                                anchors.left: parent.left
+                                anchors.right: uptime.visible ? uptime.left : parent.right
+                                anchors.rightMargin: uptime.visible ? Theme.spacingS : 0
+                                height: parent.height
+                                verticalAlignment: Text.AlignVCenter
+                                wrapMode: Text.NoWrap
+                                // The game by default; hovering reveals the stream title.
+                                text: (rowHover.hovered ? row.modelData.title : row.modelData.game) ?? ""
+                                font.pixelSize: Theme.fontSizeMedium - 1
+                                color: Theme.surfaceVariantText
+                            }
+
+                            // How long the stream has been live.
+                            Row {
+                                id: uptime
+
+                                readonly property string label: root.formatUptime(row.modelData.startedAt)
+
+                                visible: label !== ""
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 2
+
+                                DIcon {
+                                    name: "schedule"
+                                    size: Theme.fontSizeMedium
+                                    color: Theme.surfaceVariantText
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+
+                                StyledText {
+                                    text: uptime.label
+                                    font.pixelSize: Theme.fontSizeMedium - 1
+                                    color: Theme.surfaceVariantText
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                            }
                         }
                     }
 
@@ -483,33 +545,44 @@ PluginComponent {
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: Theme.spacingXS
 
-                        DBadge {
-                            visible: row.groupIndex >= 0
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: String(row.groupIndex + 1)
-                            tooltipText: "Watching in group " + (row.groupIndex + 1)
-                        }
-
                         Repeater {
-                            model: row.groupIndex < 0 ? root.groups : []
+                            model: root.groupColumns
 
-                            delegate: DButton {
-                                id: joinButton
+                            delegate: Item {
+                                id: column
 
-                                required property var modelData
-                                required property int index
+                                required property int modelData
+                                readonly property var group: root.groups[modelData]
+                                readonly property bool watching: row.groupIndex >= 0 && modelData === (root.groups[row.groupIndex]?.shared ? row.groupIndex : -1)
 
-                                visible: modelData.shared
+                                width: Theme.iconSize + Theme.spacingS * 2
+                                height: width
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: String(index + 1)
-                                buttonHeight: Theme.iconSize + Theme.spacingS * 2
-                                minimumWidth: buttonHeight
-                                tooltipText: "Add to group " + (index + 1) + " with " + modelData.streams.map(stream => stream.login).join(", ") + " (right-click: muted)"
-                                onClicked: root.watch(row.modelData, false, modelData.id)
 
-                                TapHandler {
-                                    acceptedButtons: Qt.RightButton
-                                    onTapped: root.watch(row.modelData, true, joinButton.modelData.id)
+                                // A circle with an even size: the badge's own width
+                                // follows its digit, which left it oval and off-center.
+                                DBadge {
+                                    visible: column.watching
+                                    anchors.centerIn: parent
+                                    width: 24
+                                    height: 24
+                                    text: String(row.groupIndex + 1)
+                                    tooltipText: "Watching in group " + (row.groupIndex + 1)
+                                }
+
+                                DButton {
+                                    visible: row.groupIndex < 0 && !!column.group
+                                    anchors.fill: parent
+                                    text: String(column.modelData + 1)
+                                    buttonHeight: column.height
+                                    minimumWidth: column.width
+                                    tooltipText: "Add to group " + (column.modelData + 1) + " with " + (column.group?.streams ?? []).map(stream => stream.login).join(", ") + " (right-click: muted)"
+                                    onClicked: root.watch(row.modelData, false, column.group.id)
+
+                                    TapHandler {
+                                        acceptedButtons: Qt.RightButton
+                                        onTapped: root.watch(row.modelData, true, column.group.id)
+                                    }
                                 }
                             }
                         }
